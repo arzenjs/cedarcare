@@ -3,37 +3,29 @@ import { connectDB } from "@/lib/db";
 import Appointment from "@/models/Appointment";
 import { doctors } from "@/data/doctors";
 import { escapeRegex } from "@/lib/security";
-import { isValidDateString, todayInClinicZone, toInstant } from "@/lib/scheduling";
+import { isValidDateString, todayInClinicZone } from "@/lib/scheduling";
+import { ACTIVE_STATUSES, HISTORY_STATUSES } from "@/lib/statusTransitions";
 
+export { ACTIVE_STATUSES, HISTORY_STATUSES };
 export const PAGE_SIZE = 15;
-const STATUSES = ["scheduled", "checked_in", "completed", "cancelled", "no_show"];
 
-/** Server-side search, filters and pagination. Input comes from the URL, so it is validated here. */
-export async function searchAppointments({ q = "", date = "", doctor = "", status = "", page = 1 }, now = new Date()) {
-  await connectDB();
-  const filter = {};
-  const term = String(q).trim().slice(0, 60);
+const DOCTOR_IDS = new Set(doctors.map((d) => d.id));
 
-  if (term) {
-    if (/^CC-/i.test(term)) {
-      filter.reference = term.toUpperCase();
-    } else {
-      const or = [{ patientName: new RegExp(escapeRegex(term), "i") }];
-      const digits = term.replace(/\D/g, "");
-      if (digits.length >= 4) or.push({ patientPhone: new RegExp(digits.split("").join("[\\s-]*")) });
-      filter.$or = or;
-    }
-  }
-  if (isValidDateString(date)) filter.localDate = date;
-  if (doctors.some((d) => d.id === doctor)) filter.doctorId = doctor;
-  if (STATUSES.includes(status)) filter.status = status;
+/** Search by appointment reference, patient name, phone or email. */
+function termFilter(term) {
+  if (!term) return {};
+  if (/^CC-/i.test(term)) return { reference: term.toUpperCase() };
+  const or = [{ patientName: new RegExp(escapeRegex(term), "i") }];
+  const digits = term.replace(/\D/g, "");
+  if (digits.length >= 4) or.push({ patientPhone: new RegExp(digits.split("").join("[\\s-]*")) });
+  if (term.includes("@")) or.push({ patientEmail: new RegExp(escapeRegex(term), "i") });
+  return { $or: or };
+}
 
-  // With no filters at all, show today onwards instead of the whole history.
-  if (Object.keys(filter).length === 0) filter.startsAt = { $gte: toInstant(todayInClinicZone(now), "00:00") };
-
+async function paginate(filter, { sort, page }) {
   const pageNum = Math.max(1, parseInt(page, 10) || 1);
   const [items, total] = await Promise.all([
-    Appointment.find(filter).sort({ startsAt: 1 }).skip((pageNum - 1) * PAGE_SIZE).limit(PAGE_SIZE).lean(),
+    Appointment.find(filter).sort(sort).skip((pageNum - 1) * PAGE_SIZE).limit(PAGE_SIZE).lean(),
     Appointment.countDocuments(filter),
   ]);
   return {
@@ -42,6 +34,34 @@ export async function searchAppointments({ q = "", date = "", doctor = "", statu
     page: pageNum,
     pages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
   };
+}
+
+/** Appointments still in the workflow: scheduled, checked in or in progress. */
+export async function searchActiveAppointments({ q = "", date = "", doctor = "", status = "", page = 1 } = {}) {
+  await connectDB();
+  const term = String(q).trim().slice(0, 60);
+  const filter = { ...termFilter(term) };
+  if (isValidDateString(date)) filter.localDate = date;
+  if (DOCTOR_IDS.has(doctor)) filter.doctorId = doctor;
+  filter.status = ACTIVE_STATUSES.includes(status) ? status : { $in: ACTIVE_STATUSES };
+  return paginate(filter, { sort: { startsAt: 1 }, page });
+}
+
+/** Finished appointments: completed, cancelled or no-show. Newest first. */
+export async function searchAppointmentHistory({ q = "", from = "", to = "", doctor = "", status = "", page = 1 } = {}) {
+  await connectDB();
+  const term = String(q).trim().slice(0, 60);
+  const filter = { ...termFilter(term) };
+  filter.status = HISTORY_STATUSES.includes(status) ? status : { $in: HISTORY_STATUSES };
+  if (DOCTOR_IDS.has(doctor)) filter.doctorId = doctor;
+
+  // localDate is a "YYYY-MM-DD" string, so a lexical range filter works and uses the index.
+  const range = {};
+  if (isValidDateString(from)) range.$gte = from;
+  if (isValidDateString(to)) range.$lte = to;
+  if (Object.keys(range).length) filter.localDate = range;
+
+  return paginate(filter, { sort: { startsAt: -1 }, page });
 }
 
 export async function getAppointmentById(id) {
@@ -55,18 +75,22 @@ export async function getAppointmentById(id) {
 export async function dashboardCounts(now = new Date()) {
   await connectDB();
   const today = todayInClinicZone(now);
-  const [today_, upcoming, checkedIn, completedToday, cancelledToday] = await Promise.all([
+  const [today_, upcoming, checkedIn, inProgress, completedToday, cancelledToday] = await Promise.all([
     Appointment.countDocuments({ localDate: today, status: { $ne: "cancelled" } }),
     Appointment.countDocuments({ startsAt: { $gte: now }, status: "scheduled" }),
     Appointment.countDocuments({ status: "checked_in" }),
+    Appointment.countDocuments({ status: "in_progress" }),
     Appointment.countDocuments({ localDate: today, status: "completed" }),
     Appointment.countDocuments({ localDate: today, status: "cancelled" }),
   ]);
-  return { today: today_, upcoming, checkedIn, completedToday, cancelledToday };
+  return { today: today_, upcoming, checkedIn, inProgress, completedToday, cancelledToday };
 }
 
+/** Today's appointments that still need attention (active lifecycle statuses only). */
 export async function todaysAppointments(now = new Date()) {
   await connectDB();
-  const items = await Appointment.find({ localDate: todayInClinicZone(now), status: { $ne: "cancelled" } }).sort({ startsAt: 1 }).lean();
+  const items = await Appointment.find({ localDate: todayInClinicZone(now), status: { $in: ACTIVE_STATUSES } })
+    .sort({ startsAt: 1 })
+    .lean();
   return items.map((a) => ({ ...a, _id: String(a._id) }));
 }

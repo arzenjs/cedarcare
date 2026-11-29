@@ -9,7 +9,7 @@ import { findByConfirmationToken } from "@/services/appointments";
 
 export const metadata = { title: "Appointment confirmation", robots: { index: false, follow: false } };
 
-const statusLabel = { scheduled: "Scheduled", checked_in: "Checked in", completed: "Completed", cancelled: "Cancelled", no_show: "Missed" };
+const statusLabel = { scheduled: "Scheduled", checked_in: "Checked in", in_progress: "In progress", completed: "Completed", cancelled: "Cancelled", no_show: "Missed" };
 const emailLabel = {
   sent: "A confirmation email has been sent to you.",
   pending: "Your confirmation email is being prepared.",

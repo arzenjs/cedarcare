@@ -6,17 +6,25 @@ const past = new Date(Date.now() - 3600_000);
 const future = new Date(Date.now() + 3600_000);
 const base = { userId: "u1", startsAt: past };
 
-test("allowed transitions", () => {
+test("allowed transitions follow the lifecycle", () => {
   assert.ok(buildStatusUpdate({ ...base, current: "scheduled", next: "checked_in" }).ok);
-  assert.ok(buildStatusUpdate({ ...base, current: "checked_in", next: "completed" }).ok);
+  assert.ok(buildStatusUpdate({ ...base, current: "checked_in", next: "in_progress" }).ok);
+  assert.ok(buildStatusUpdate({ ...base, current: "in_progress", next: "completed" }).ok);
   assert.ok(buildStatusUpdate({ ...base, current: "scheduled", next: "cancelled" }).ok);
+  assert.ok(buildStatusUpdate({ ...base, current: "checked_in", next: "cancelled" }).ok);
   assert.ok(buildStatusUpdate({ ...base, current: "scheduled", next: "no_show" }).ok);
 });
 
 test("invalid transitions are rejected", () => {
   assert.equal(buildStatusUpdate({ ...base, current: "scheduled", next: "completed" }).ok, false); // must check in first
+  assert.equal(buildStatusUpdate({ ...base, current: "scheduled", next: "in_progress" }).ok, false); // must check in first
+  assert.equal(buildStatusUpdate({ ...base, current: "checked_in", next: "completed" }).ok, false); // must start first
+  assert.equal(buildStatusUpdate({ ...base, current: "in_progress", next: "checked_in" }).ok, false); // no going back
+  assert.equal(buildStatusUpdate({ ...base, current: "in_progress", next: "cancelled" }).ok, false);
+  assert.equal(buildStatusUpdate({ ...base, current: "completed", next: "in_progress" }).ok, false);
   assert.equal(buildStatusUpdate({ ...base, current: "completed", next: "cancelled" }).ok, false);
   assert.equal(buildStatusUpdate({ ...base, current: "cancelled", next: "scheduled" }).ok, false);
+  assert.equal(buildStatusUpdate({ ...base, current: "no_show", next: "checked_in" }).ok, false);
   assert.equal(buildStatusUpdate({ ...base, current: "scheduled", next: "banana" }).ok, false);
   for (const terminal of ["completed", "cancelled", "no_show"]) assert.deepEqual(TRANSITIONS[terminal], []);
 });
@@ -36,7 +44,17 @@ test("cancelling frees the slot and records who and when", () => {
   assert.equal(update.$set.cancelledAt, now);
 });
 
-test("check-in keeps the slot reserved", () => {
-  const { update } = buildStatusUpdate({ ...base, current: "scheduled", next: "checked_in" });
-  assert.equal(update.$unset, undefined);
+test("check-in and consultation start keep the slot reserved", () => {
+  const now = new Date();
+  const checkIn = buildStatusUpdate({ ...base, current: "scheduled", next: "checked_in", now }).update;
+  assert.equal(checkIn.$unset, undefined);
+  assert.equal(checkIn.$set.checkedInAt, now);
+
+  const started = buildStatusUpdate({ ...base, current: "checked_in", next: "in_progress", now }).update;
+  assert.equal(started.$unset, undefined);
+  assert.equal(started.$set.inProgressAt, now);
+
+  const done = buildStatusUpdate({ ...base, current: "in_progress", next: "completed", now }).update;
+  assert.equal(done.$unset, undefined);
+  assert.equal(done.$set.completedAt, now);
 });

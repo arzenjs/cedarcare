@@ -34,7 +34,7 @@ const appointmentSchema = new mongoose.Schema(
 
     status: {
       type: String,
-      enum: ["scheduled", "checked_in", "completed", "cancelled", "no_show"],
+      enum: ["scheduled", "checked_in", "in_progress", "completed", "cancelled", "no_show"],
       default: "scheduled",
     },
 
@@ -47,6 +47,7 @@ const appointmentSchema = new mongoose.Schema(
     slotKey: { type: String },
 
     checkedInAt: Date,
+    inProgressAt: Date,
     completedAt: Date,
     cancelledAt: Date,
     noShowAt: Date,

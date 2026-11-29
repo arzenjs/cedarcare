@@ -1,7 +1,5 @@
 import { Newsreader, Instrument_Sans } from "next/font/google";
 import "./globals.css";
-import Header from "@/components/layout/Header";
-import Footer from "@/components/layout/Footer";
 import { MotionProvider } from "@/components/ui/Reveal";
 import { clinic, siteUrl } from "@/config/clinic";
 
@@ -15,6 +13,9 @@ export const metadata = {
   description: "Modern, patient-focused family healthcare in Patna with simple online appointment booking. Demo website.",
 };
 
+// The root layout only owns <html>/<body>. Public chrome lives in the (site) group
+// layout and the staff/admin chrome lives in the staff and admin layouts, so the
+// public navbar is never rendered inside the portal.
 export default function RootLayout({ children }) {
   return (
     <html lang="en" className={`${display.variable} ${sans.variable}`}>
@@ -23,11 +24,7 @@ export default function RootLayout({ children }) {
         <noscript><style>{".reveal{opacity:1!important;transform:none!important}"}</style></noscript>
       </head>
       <body className="min-h-screen">
-        <MotionProvider>
-          <Header />
-          <main id="main">{children}</main>
-          <Footer />
-        </MotionProvider>
+        <MotionProvider>{children}</MotionProvider>
       </body>
     </html>
   );
